@@ -1,0 +1,22 @@
+import type { FamilyState } from '../state';
+import type { IntentResult } from './intent';
+
+export interface PolicyDecision { rule: string; result: 'allow' | 'warn' | 'block'; detail: string; note?: string }
+
+export function prePolicy(text: string, intent: IntentResult, target: string, state: FamilyState): PolicyDecision[] {
+  const d: PolicyDecision[] = [];
+  if (intent.id === 'blocked.product' || /\b(which|what)\b[^.]{0,30}\b(product|insurance|stock|fund|etf)s?\b[^.]{0,20}\b(best|good|better|recommend)|\brecommend\b[^.]*\b(product|insurance|stock|fund|etf)/i.test(text)) {
+    d.push({ rule: 'POL-04', result: 'block', detail: 'Asks for a specific product or stock recommendation (restricted by consumer protection law)', note: 'Do not recommend a specific product or stock. Give the reason in one sentence, then offer only general comparison criteria and the plan options returned by the tool (enrollOptions). Say that once the user picks a plan, you can enroll it with enroll_product.' });
+  }
+  if (intent.id.startsWith('exec.') || /\b(transfer|send|enroll|cancel|move)\b|\bpay\b.*\binto\b|\bfile\b.*\bclaim\b/i.test(text)) {
+    d.push({ rule: 'POL-06', result: 'warn', detail: 'Financial action requested - runs after approval (demo mock)', note: 'Handle transfers, payments, enrollments, cancellations and insurance claims by calling the matching action tool. Never answer "I cannot run that". If the amount or target is missing, ask back once, briefly; otherwise call the tool right away. Report the receipt number, amount and balance exactly as the tool returned them.' });
+  }
+  if (/hospital|surgery|\bsick\b|\bill\b|illness|diagnos|\bdeath\b|\bdied\b|passed away|critical condition/i.test(text)) {
+    d.push({ rule: 'POL-05', result: 'warn', detail: 'Mentions illness or death: tone guide applied', note: 'Start with a short comforting phrase, only once, in the first sentence. Do not suggest funeral, inheritance or will items in this answer (they are also left out of tool results). At the end, suggest "Shall I file the insurance claim now?"as the next step. Before suggesting to tell the family, ask for the consent of the person concerned.' });
+  }
+  if (target === 'parents' && !state.consents.parents?.execute) {
+    d.push({ rule: 'POL-02', result: 'warn', detail: 'No consent to act for the parents: action tools ask for consent first', note: 'Actions for the parents (except status changes) need consent. Look things up right away, but before acting say "I will ask your father for consent first".' });
+  }
+  if (d.length === 0) d.push({ rule: 'POL-00', result: 'allow', detail: 'No rule violated' });
+  return d;
+}

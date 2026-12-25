@@ -1,0 +1,117 @@
+# Family Check
+
+[English](README.md)
+
+가족 구성원의 생애 단계에 맞춰 금융과 생활 할 일을 챙기는 데모입니다. 같은 할 일을 화면에서 직접 챙기는 앱과, AI 비서에게 말로 맡기는 앱 두 개로 구성했습니다. 화면, 데이터, 프롬프트는 모두 영어입니다.
+
+> 개인 학습용 데모입니다. 가족, 계좌, 금액, 보험 설계안, 접수번호는 모두 가상이며 실제 기관이나 금융사와 연결되지 않습니다. 세무, 법률, 보험 조언이 아니며, 제도 내용은 해당 기관에서 다시 확인해야 합니다.
+
+| 체크리스트 앱 | Agent 앱 |
+|---|---|
+| ![체크리스트 화면](docs/checklist.jpg) | ![Agent 화면](docs/agent.jpg) |
+
+## 구성
+
+| 폴더 | 내용 | 기술 |
+|---|---|---|
+| `apps/checklist` | 가족별 생애 단계 체크리스트 62개, 이번 주 할 일, 가족 달력 | React 18, Vite, Zustand, Tailwind CSS |
+| `apps/agent` | 대화형 AI 비서, 승인 카드, 감사 로그, 원격 MCP 서버 | Next.js 15, Claude API, MCP SDK |
+
+체크리스트 앱은 백엔드 없이 혼자 동작합니다. Agent 앱에서 "Checklist" 버튼으로 이동하면 두 앱이 같은 가족 상태를 공유합니다.
+
+## 실행
+
+Node.js 20 이상과 pnpm이 필요합니다.
+
+체크리스트 앱 (http://localhost:5173)
+
+```bash
+cd apps/checklist
+pnpm install
+pnpm dev
+```
+
+Agent 앱 (http://localhost:3100)
+
+```bash
+cd apps/agent
+pnpm install
+cp .env.example .env.local
+pnpm dev
+```
+
+대화 기능을 쓰려면 `.env.local`에 `ANTHROPIC_API_KEY`를 넣어야 합니다. 키가 없어도 화면과 MCP 서버는 동작합니다.
+
+## 동작 방식
+
+```mermaid
+flowchart LR
+  U[사용자] --> C[체크리스트 앱]
+  U --> A[Agent 앱]
+  X[외부 AI 비서] -->|MCP| G
+  A --> G[Gateway: 대상, 의도, 정책 판단]
+  G --> R[조회 도구]
+  G --> P[동의와 승인]
+  P --> E[실행 도구: 목업]
+  R --> S[(가족 상태)]
+  E --> S
+  C <--> S
+```
+
+1. 조회 요청은 바로 답합니다.
+2. 이체, 가입, 보험금 청구처럼 되돌리기 어려운 요청은 승인 카드를 먼저 띄웁니다.
+3. 부모님을 대신하는 실행은 동의를 받은 뒤 승인 단계로 넘어갑니다.
+4. 특정 금융상품 추천은 정책 규칙으로 막습니다.
+5. 판단과 도구 호출은 `/audit`에 남습니다.
+
+## 둘러보기
+
+| 주소 | 화면 |
+|---|---|
+| `localhost:5173/` | 가족 전체 할 일과 일정 |
+| `localhost:5173/member/parents` | 부모님 단계별 체크리스트 |
+| `localhost:3100/` | AI 비서 대화와 승인 카드 |
+| `localhost:3100/connect` | 외부 AI 비서 연결 안내 |
+| `localhost:3100/audit` | 감사 로그 |
+
+이렇게 물어볼 수 있습니다.
+
+- "What does our family need to do this week?"
+- "File an insurance claim for my father's hospital stay"
+- "Move all of my matured ISA into my pension account"
+
+## MCP로 연결
+
+Agent 앱을 실행한 상태에서 Claude Code에 등록합니다.
+
+```bash
+claude mcp add --transport http familycheck http://localhost:3100/api/mcp
+```
+
+도구 목록과 승인 흐름은 API 키 없이 확인할 수 있습니다.
+
+```bash
+cd apps/agent
+node scripts/mcp-client.mjs
+node scripts/mcp-approval-flow.mjs
+```
+
+## 환경변수
+
+| 앱 | 이름 | 필요 여부 | 설명 |
+|---|---|---|---|
+| agent | `ANTHROPIC_API_KEY` | 대화에 필수 | Claude API 키. 서버에서만 사용 |
+| agent | `AGENT_MODEL` | 선택 | 대화 모델 |
+| agent | `APPROVAL_MODE` | 선택 | `assistant`, `app`, `either` |
+| agent | `BLOB_READ_WRITE_TOKEN` | 선택 | Vercel Blob 저장소. 없으면 메모리에 저장 |
+| agent | `NEXT_PUBLIC_AGENT_URL` | 배포 시 | Agent 앱 주소 |
+| agent | `NEXT_PUBLIC_CHECKLIST_URL` | 배포 시 | 체크리스트 앱 주소 |
+| checklist | `VITE_AGENT_URL` | 배포 시 | Agent 앱 주소 |
+
+## 배포 전 주의
+
+API와 MCP 서버에는 인증과 호출 제한이 없습니다. 그대로 공개하면 누구나 데모 상태를 바꾸고 API 비용을 발생시킬 수 있으므로, 배포하려면 인증과 호출 제한을 먼저 추가해야 합니다. 실제 개인정보도 입력하지 마세요.
+
+## 라이선스
+
+[MIT](LICENSE)
