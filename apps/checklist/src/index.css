@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --color-paper: #F4F2EE;
+  --color-ink: #111111;
+  --color-accent: #F26B1D;
+}
+
+html, body { background: #E6E3DD; }
+body { font-family: var(--font-sans); color: #111; -webkit-font-smoothing: antialiased; letter-spacing: -0.01em; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+.keep-all { word-break: keep-all; }
