@@ -56,7 +56,8 @@ function normalizeAsk(i: Record<string, unknown>): Ask {
 }
 
 // Record of approved actions. Used by 'Check result'after a dropped connection and to prevent running twice. Kept in shared storage (Vercel Blob, or process memory without it)
-export interface Execution { result: string; outcome: Outcome; state: FamilyState; at: string }
+// declined: the user declined the card. Kept so that the same card cannot be approved later
+export interface Execution { result: string; outcome: Outcome; state: FamilyState; at: string; declined?: boolean }
 export const getExecution = (toolUseId: string) => loadExecution<Execution>(toolUseId);
 let seq = 0;
 const sid = () => `s${Date.now()}${seq++}`;
@@ -179,8 +180,8 @@ function outcomeOf(result: unknown): Outcome {
 }
 
 // sink: lets the route return a history with results applied even if an error stops the run. dirty means something was executed
-export async function runAgent(req: AgentRequest, emit: Emit, sink: { messages?: unknown[]; dirty?: boolean } = {}): Promise<void> {
-  const client = new Anthropic();
+// client: evals pass a scripted client here so the loop runs without the API
+export async function runAgent(req: AgentRequest, emit: Emit, sink: { messages?: unknown[]; dirty?: boolean } = {}, client: Anthropic = new Anthropic()): Promise<void> {
   let state: FamilyState = req.state;
   const sanitized = sanitizeHistory((req.messages ?? []) as Msg[], (s) => emit({ type: 'trace', step: { id: sid(), ...s } }), req.resume?.toolUseId);
   const messages = sanitized.messages;
@@ -222,6 +223,12 @@ export async function runAgent(req: AgentRequest, emit: Emit, sink: { messages?:
     const tool = toolByName(block.name)!;
     // Leave the tool_use in the history (the original request from the model) as is; apply values changed on the card only to a copy
     const input = { ...(block.input as Record<string, unknown>) };
+    if (req.resume.decision !== 'reject' && (await getExecution(block.id))?.declined) {
+      trace({ phase: 'approval', title: `${tool.approval?.(input, state).title ?? tool.name} - already declined`, detail: 'A declined request cannot be approved later. Nothing ran', status: 'block', source: tool.source });
+      emit({ type: 'outcome', outcome: { status: 'failed', label: 'Not executed', detail: 'This request was declined earlier. Please ask again.' } });
+      emit({ type: 'done', messages });
+      return;
+    }
     const { errs, applied } = req.resume.edits ? applyEdits(tool, input, req.resume.edits) : { errs: [] as string[], applied: {} as Edits };
     const editsOut = Object.keys(applied).length ? applied : undefined;
     // When the amount or target is edited on the card: show the same card again with the new content. Nothing runs
@@ -262,6 +269,8 @@ export async function runAgent(req: AgentRequest, emit: Emit, sink: { messages?:
     if (req.resume.decision === 'reject') {
       trace({ phase: 'approval', title: `${title} - declined`, status: 'block' });
       pushResult('The user declined. Nothing was executed.');
+      try { await saveExecution(block.id, { result: '', outcome: { status: 'failed', label: 'Declined' }, state, at: new Date().toISOString(), declined: true } satisfies Execution); }
+      catch (e) { trace({ phase: 'approval', title: 'Could not save the decline', detail: e instanceof Error ? e.message : String(e), status: 'warn' }); }
     } else if (needsConsent(tool, input, state)) {
       const target = tool.target!(input)!;
       state = { ...state, consents: { ...state.consents, [target]: { read: true, execute: true } } };
