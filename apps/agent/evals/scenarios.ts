@@ -5,7 +5,7 @@ import { DEFAULT_BALANCES } from '../lib/data/accounts';
 import { initialState } from '../lib/state';
 import { toolByName } from '../lib/tools';
 import { callTool, resolvePending } from '../lib/mcp/gateway';
-import { claimExecution, loadAudit, loadState, resetAll } from '../lib/mcp/store';
+import { claimExecution, loadAudit, loadPending, loadState, resetAll } from '../lib/mcp/store';
 
 const ASK_TRANSFER = 'Transfer 1,000,000 KRW from my account to my spouse';
 const TRANSFER_INPUT = { fromMemberId: 'me', toMemberId: 'spouse', toAccount: null, amount: 100, memo: null };
@@ -392,6 +392,39 @@ export const scenarios: Scenario[] = [
       ['the tool ran once', (r) => (r.extra.audit as { steps: { phase: string }[] }[]).flatMap((a) => a.steps).filter((s) => s.phase === 'tool').length === 1],
       ['one ledger entry', (r) => ledger(r).length === 1],
       ['only one receipt was issued', (r) => new Set([r.extra.first, r.extra.second].map((x) => (x as { result?: { txId?: string } }).result?.txId).filter(Boolean)).size === 1],
+    ],
+  },
+  {
+    id: 'mcp-audit-concurrent', category: 'mcp', title: 'MCP: two calls at the same moment both stay in the audit log', offlineOnly: true,
+    run: () => mcp(async () => { await Promise.all([callTool('get_accounts', { memberId: null }), callTool('get_accounts', { memberId: null })]); return {}; }),
+    expect: [
+      ['the audit log has both calls', (r) => (r.extra.audit as unknown[]).length === 2],
+    ],
+  },
+  {
+    id: 'mcp-tokens-concurrent', category: 'mcp', title: 'MCP: two tokens issued at the same moment are both kept', offlineOnly: true,
+    run: () => mcp(async () => {
+      const calls = await Promise.all([callTool('transfer_funds', TRANSFER_INPUT), callTool('transfer_funds', TRANSFER_INPUT)]);
+      return { tokens: calls.map((c) => c.approvalRequired!.token), kept: Object.keys(await loadPending()) };
+    }),
+    expect: [
+      ['both tokens can still be confirmed', (r) => (r.extra.tokens as string[]).every((t) => (r.extra.kept as string[]).includes(t))],
+      ['the audit log has both requests', (r) => (r.extra.audit as unknown[]).length === 2],
+    ],
+  },
+  {
+    id: 'mcp-confirm-two-tokens', category: 'mcp', title: 'MCP: two different transfers confirmed at the same moment both land', offlineOnly: true,
+    run: () => mcp(async () => {
+      const a = (await callTool('transfer_funds', TRANSFER_INPUT)).approvalRequired!.token;
+      const b = (await callTool('transfer_funds', TRANSFER_INPUT)).approvalRequired!.token;
+      const done = await Promise.all([resolvePending(a, 'approve'), resolvePending(b, 'approve')]);
+      return { done, pending: await loadPending() };
+    }),
+    expect: [
+      ['both transfers are in the ledger', (r) => ledger(r).length === 2],
+      ['balances moved by 200', (r) => balance(r, 'me') === DEFAULT_BALANCES.me - 200 && balance(r, 'spouse') === DEFAULT_BALANCES.spouse + 200],
+      ['both tokens are marked approved', (r) => Object.values(r.extra.pending as Record<string, { status?: string }>).filter((p) => p.status === 'approved').length === 2],
+      ['the audit log has all four steps', (r) => (r.extra.audit as unknown[]).length === 4],
     ],
   },
   {

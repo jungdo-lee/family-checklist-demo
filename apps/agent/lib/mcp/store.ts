@@ -36,13 +36,27 @@ async function writeJSON(path: string, data: unknown) {
   cache[path] = { at: Date.now(), data: structuredClone(data) };
 }
 
+// Read, change and write one file, one caller at a time. Without this, two requests read the same old copy and the second write drops the change of the first.
+// It orders the callers inside one server instance. Several instances writing the same Blob file can still lose a change
+const queues: Record<string, Promise<unknown>> = ((globalThis as { __familycheckQueues?: Record<string, Promise<unknown>> }).__familycheckQueues ??= {});
+function update<T>(path: string, fallback: T, change: (current: T) => T | Promise<T>): Promise<T> {
+  const run = (queues[path] ?? Promise.resolve()).then(async () => {
+    const next = await change(await readJSON(path, fallback));
+    await writeJSON(path, next);
+    return next;
+  });
+  queues[path] = run.catch(() => undefined);
+  return run;
+}
+
 export const loadState = () => readJSON<FamilyState>(PATHS.state, initialState);
-export const saveState = (s: FamilyState) => writeJSON(PATHS.state, s);
+// The change gets the latest state, so a tool that runs inside it never works from a stale copy
+export const updateState = (change: (s: FamilyState) => FamilyState | Promise<FamilyState>) => update(PATHS.state, initialState, change);
 export const loadAudit = () => readJSON<ExternalAudit[]>(PATHS.audit, []);
-export async function appendAudit(entry: ExternalAudit) { const all = await loadAudit(); await writeJSON(PATHS.audit, [...all.slice(-199), entry]); }
+export const appendAudit = (entry: ExternalAudit) => update<ExternalAudit[]>(PATHS.audit, [], (all) => [...all.slice(-199), entry]);
 // Reads that may be slightly stale, such as screen polling, pass maxAgeMs to use the cache. Reads before a write, such as handling an approval, use the default 0 (always fresh)
 export const loadPending = (maxAgeMs = 0) => readJSON<Record<string, PendingAction>>(PATHS.pending, {}, maxAgeMs);
-export async function savePending(p: Record<string, PendingAction>) { await writeJSON(PATHS.pending, p); }
+export const updatePending = (change: (p: Record<string, PendingAction>) => Record<string, PendingAction>) => update(PATHS.pending, {}, change);
 export async function resetAll() { await writeJSON(PATHS.state, initialState); await writeJSON(PATHS.audit, []); await writeJSON(PATHS.pending, {}); }
 // Record of approved actions (one file per approval). Used to check the result after a dropped connection and to prevent running twice
 const EXEC_ID = /^[A-Za-z0-9_-]{1,100}$/;
@@ -74,5 +88,5 @@ export const saveCachedAnswer = (key: string, events: unknown[]) => writeJSON(`f
 // 8. User feedback (latest 500)
 export interface Feedback { id: string; at: string; rating: 'up' | 'down'; question: string; answer: string; comment?: string }
 export const loadFeedback = () => readJSON<Feedback[]>('familycheck/feedback.json', []);
-export async function appendFeedback(f: Feedback) { const all = await loadFeedback(); await writeJSON('familycheck/feedback.json', [...all.slice(-499), f]); }
+export const appendFeedback = (f: Feedback) => update<Feedback[]>('familycheck/feedback.json', [], (all) => [...all.slice(-499), f]);
 export const storageMode = () => (enabled() ? 'vercel-blob' : 'memory');

@@ -4,7 +4,7 @@ import { prePolicy } from '../gateway/policy';
 import { classifyIntent } from '../gateway/intent';
 import { MEMBER_LABEL } from '../gateway/identity';
 import type { TraceStep } from '../agent/events';
-import { appendAudit, claimExecution, loadPending, loadState, savePending, saveState, type PendingAction } from './store';
+import { appendAudit, claimExecution, loadPending, loadState, updatePending, updateState, type PendingAction } from './store';
 
 let seq = 0;
 const sid = () => `x${Date.now()}${seq++}`;
@@ -35,19 +35,20 @@ export async function callTool(name: string, input: Record<string, unknown>, cli
 
   if (needsConsent(tool, input, state.consents)) {
     const p: PendingAction = { token: token(), kind: 'consent', tool: name, input, memberId: target, summary: tool.approval?.(input, state), createdAt: new Date().toISOString(), auditId, client, status: 'pending' };
-    const pending = await loadPending(); pending[p.token] = p; await savePending(pending);
+    await updatePending((all) => ({ ...all, [p.token]: p }));
     await finish({ phase: 'consent', title: `${MEMBER_LABEL[target!]} - consent to act needed, token issued`, detail: `grant_consent("${p.token}") handles the consent (demo)`, status: 'pending', source: 'Consent' });
     return { ok: true, consentRequired: p };
   }
   if (tool.kind === 'approve') {
     const p: PendingAction = { token: token(), kind: 'approval', tool: name, input, memberId: target, summary: tool.approval?.(input, state), createdAt: new Date().toISOString(), auditId, client, status: 'pending' };
-    const pending = await loadPending(); pending[p.token] = p; await savePending(pending);
+    await updatePending((all) => ({ ...all, [p.token]: p }));
     await finish({ phase: 'approval', title: `${(p.summary as { title?: string })?.title ?? name} - waiting for requester approval, token issued`, detail: `After the user confirms, confirm_action("${p.token}")`, status: 'pending', source: tool.source });
     return { ok: true, approvalRequired: p };
   }
   const t0 = Date.now();
-  const out = tool.run(input, state);
-  if (out.state) await saveState(out.state);
+  // A tool that changes the state runs on the latest state, inside the write queue. Reads do not write
+  let out = tool.kind === 'read' ? tool.run(input, state) : undefined!;
+  if (tool.kind !== 'read') await updateState((cur) => { out = tool.run(input, cur); return out.state ?? cur; });
   if (decisions.some((d) => d.rule === 'POL-05') && (name === 'get_checklist' || name === 'search_checklist')) {
     const r = out.result as { items?: { category: string }[] } | { category: string }[];
     if (Array.isArray(r)) out.result = r.filter((i) => i.category !== 'Estate');
@@ -68,41 +69,35 @@ export async function resolvePending(tk: string, decision: 'approve' | 'reject',
   if (p.status && p.status !== 'pending') return { ok: true, status: p.status, kind: p.kind, result: p.result, next: p.next ? pending[p.next.token] : undefined };
   const tool = toolByName(p.tool)!;
   const client = p.client ?? 'external-agent';
-  let state = await loadState();
   const steps: TraceStep[] = [];
   const trace = (s: Omit<TraceStep, 'id'>) => steps.push({ id: sid(), ...s });
   const label = (p.summary as { title?: string })?.title ?? p.tool;
   if (decision === 'reject') {
-    pending[tk] = { ...p, status: 'rejected', resolvedAt: new Date().toISOString() };
-    await savePending(pending);
+    await updatePending((all) => ({ ...all, [tk]: { ...p, status: 'rejected', resolvedAt: new Date().toISOString() } }));
     trace({ phase: p.kind === 'consent' ? 'consent' : 'approval', title: `${label} - declined (${via === 'app' ? 'Family Check Agent app' : 'external agent'})`, status: 'block', source: tool.source });
     await appendAudit({ id: `a${Date.now()}`, at: new Date().toISOString(), source: 'external-agent', client, request: `reject ${p.tool}`, steps });
     return { ok: true, status: 'rejected', kind: p.kind };
   }
   if (p.kind === 'consent') {
-    state = { ...state, consents: { ...state.consents, [p.memberId!]: { read: true, execute: true } } };
-    await saveState(state);
+    await updateState((cur) => ({ ...cur, consents: { ...cur.consents, [p.memberId!]: { read: true, execute: true } } }));
     trace({ phase: 'consent', title: `${MEMBER_LABEL[p.memberId!]} - consent to act granted (${via === 'app' ? 'Family Check Agent app' : 'external agent'})`, status: 'ok', source: 'Consent' });
     await appendAudit({ id: `a${Date.now()}`, at: new Date().toISOString(), source: 'external-agent', client, request: `grant_consent ${p.tool}`, steps });
     // After consent, the original tool goes through the approval step again -> a new approval card
     const again = await callTool(p.tool, p.input, client);
     const nextP = again.approvalRequired;
-    const latest = await loadPending();
-    latest[tk] = { ...p, status: 'approved', resolvedAt: new Date().toISOString(), result: { consentGranted: true, memberId: p.memberId }, next: nextP ? { token: nextP.token, kind: 'approval', summary: nextP.summary } : undefined };
-    await savePending(latest);
+    await updatePending((all) => ({ ...all, [tk]: { ...p, status: 'approved', resolvedAt: new Date().toISOString(), result: { consentGranted: true, memberId: p.memberId }, next: nextP ? { token: nextP.token, kind: 'approval', summary: nextP.summary } : undefined } }));
     return { ok: true, status: 'approved', kind: 'consent', result: { consentGranted: true }, next: nextP };
   }
   // Only the call that claims the token runs the tool. A call that arrives while it runs gets no result and runs nothing
   if (!(await claimExecution(tk, { at: new Date().toISOString() }))) return { ok: false, status: 'unknown', kind: 'approval', error: 'This token is already being processed. Nothing ran again. Check the result in a moment.' };
   trace({ phase: 'approval', title: `${label} - approved (${via === 'app' ? 'Family Check Agent app' : 'external agent'})`, status: 'ok', source: tool.source });
   const t0 = Date.now();
-  const out = tool.run(p.input, state);
-  if (out.state) await saveState(out.state);
+  // The tool runs on the latest state, inside the write queue, so two approvals at the same moment both land
+  let out: ReturnType<ToolDef['run']> = undefined!;
+  await updateState((cur) => { out = tool.run(p.input, cur); return out.state ?? cur; });
   trace({ phase: 'tool', title: p.tool, detail: 'run after approval', status: out.warning ? 'warn' : 'ok', ms: Date.now() - t0, source: tool.source, input: p.input, output: out.result });
   await appendAudit({ id: `a${Date.now()}`, at: new Date().toISOString(), source: 'external-agent', client, request: `confirm ${p.tool}`, steps });
-  const latest = await loadPending();
-  latest[tk] = { ...p, status: 'approved', resolvedAt: new Date().toISOString(), result: out.result };
-  await savePending(latest);
+  await updatePending((all) => ({ ...all, [tk]: { ...p, status: 'approved', resolvedAt: new Date().toISOString(), result: out.result } }));
   return { ok: true, status: 'approved', kind: 'approval', result: out.result };
 }
 
