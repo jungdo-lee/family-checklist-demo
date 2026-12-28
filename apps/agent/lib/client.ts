@@ -132,8 +132,12 @@ export async function checkOutcome(messageId: string, toolUseId: string): Promis
   try {
     const r = await fetch(`/api/agent/outcome?id=${encodeURIComponent(toolUseId)}`);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const e = (await r.json()) as { found: boolean; result?: string; outcome?: Outcome; state?: FamilyState };
+    const e = (await r.json()) as { found: boolean; result?: string; outcome?: Outcome; state?: FamilyState; pending?: boolean };
     const s2 = useAgentStore.getState();
+    if (e.found && e.pending) {
+      s2.patchMessage(messageId, { pendingOutcome: { status: 'unknown', label: 'Could not confirm the result', detail: 'The server started this approval but has no saved result. It will not run again.' } });
+      return false;
+    }
     if (e.found && e.outcome && e.result) {
       if (e.state) s2.setFamily(e.state);
       s2.setHistory(attachResult(s2.history, toolUseId, e.result));

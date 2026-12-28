@@ -47,6 +47,20 @@ export async function resetAll() { await writeJSON(PATHS.state, initialState); a
 // Record of approved actions (one file per approval). Used to check the result after a dropped connection and to prevent running twice
 const EXEC_ID = /^[A-Za-z0-9_-]{1,100}$/;
 export async function saveExecution(id: string, e: unknown) { if (EXEC_ID.test(id)) await writeJSON(`familycheck/exec/${id}.json`, e); }
+// Creates the record only when there is none yet, and says whether this caller created it. This is what lets one of several concurrent approvals run.
+// Any failure counts as 'not created': when in doubt, nothing runs
+export async function claimExecution(id: string, e: unknown): Promise<boolean> {
+  if (!EXEC_ID.test(id)) return false;
+  const path = `familycheck/exec/${id}.json`;
+  if (!enabled()) { if (mem[path]) return false; mem[path] = e; return true; }
+  try {
+    await put(path, JSON.stringify(e), { access: 'private', addRandomSuffix: false, allowOverwrite: false, contentType: 'application/json' });
+    cache[path] = { at: Date.now(), data: structuredClone(e) };
+    return true;
+  } catch {
+    return false;
+  }
+}
 export async function loadExecution<T>(id: string): Promise<T | null> { return EXEC_ID.test(id) ? readJSON<T | null>(`familycheck/exec/${id}.json`, null) : null; }
 // Family state per visitor. The Family Check app (do it yourself) and the agent (acts for you) read and write the same file
 export interface SharedFamily { state: Partial<FamilyState>; updatedAt: number }

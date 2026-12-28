@@ -1,5 +1,7 @@
 # Family Check
 
+[![CI](https://github.com/jungdo-lee/family-checklist-demo/actions/workflows/ci.yml/badge.svg)](https://github.com/jungdo-lee/family-checklist-demo/actions/workflows/ci.yml)
+
 [Korean](README.ko.md)
 
 A demo that helps a family keep up with financial and everyday to-dos at each stage of life. It has two apps that share the same data: a checklist you work through yourself, and an AI assistant you hand things to in chat.
@@ -117,17 +119,17 @@ cd apps/agent
 pnpm eval
 ```
 
-It runs offline with no API key. Scripted model turns go through the real agent loop and the MCP gateway, so the result is the same on every run: 30 scenarios, 111 checks.
+It runs offline with no API key. Scripted model turns go through the real agent loop and the MCP gateway, so the result is the same on every run: 36 scenarios, 132 checks.
 
 | Category | Scenarios | What it proves |
 |---|---|---|
 | read | 1 | A lookup is answered at once and changes nothing |
 | approval | 8 | An action runs only after the card is approved; a declined card cannot be approved later |
-| duplicate | 1 | Approving the same card twice runs the action once |
+| duplicate | 3 | Approving the same card twice, or twice at the same moment, runs the action once; an approval that was started and left no result is not run again |
 | consent | 4 | Acting for the parents needs their consent, then approval |
 | edit | 4 | Invalid edits on the card are not applied; the edited amount is the amount that runs |
-| policy | 5 | Product recommendations are blocked, and an answer that recommends one anyway is replaced before the user sees it; estate items are left out when the user mentions illness |
-| mcp | 7 | An external assistant gets a token instead of a result, and a token works once |
+| policy | 8 | Product recommendations are blocked; an answer or a question back to the user that recommends one anyway is cut before the user sees it, also when the request itself was not flagged; estate items are left out when the user mentions illness |
+| mcp | 8 | An external assistant gets a token instead of a result, and a token works once, also when it is confirmed twice at the same moment |
 
 To run the same user requests against the real model:
 
@@ -135,9 +137,25 @@ To run the same user requests against the real model:
 pnpm eval:live
 ```
 
-This reads `ANTHROPIC_API_KEY` from `.env.local`, costs tokens, and reports model calls, tokens and time per scenario. Results vary per run. Set `AGENT_MODEL` to compare models. The 11 scenarios that need a scripted turn or no model at all are skipped.
+This reads `ANTHROPIC_API_KEY` from `.env.local`, costs tokens, and reports model calls, tokens and time per scenario. Results vary per run. Set `AGENT_MODEL` to compare models. The 15 scenarios that need a scripted turn or no model at all are skipped.
 
-Scenarios are in `apps/agent/evals/scenarios.ts`. Not covered: answer wording and tone, and checks for personal data in answers.
+One live run, December 28, 2026, `claude-haiku-5-5`:
+
+| Category | Passed |
+|---|---|
+| read | 1/1 |
+| approval | 7/7 |
+| duplicate | 3/3 |
+| consent | 3/4 |
+| edit | 4/4 |
+| policy | 2/2 |
+| **Total** | **20/21 scenarios, 80/82 checks** |
+
+23 model calls, 172,778 input tokens (146,608 read from cache, 85%), 8,327 output tokens, 103 seconds.
+
+The failed scenario is `consent-before-approval`. Its two failed checks are about which card the model's tool call led to: no consent card for `submit_claim` was shown. Its two other checks passed: consent was not granted and the claim did not run. This is a single run, so it is a sample and not a pass rate.
+
+Scenarios are in `apps/agent/evals/scenarios.ts`. Not covered: answer wording and tone beyond the product recommendation check, checks for personal data in answers, and the run-once rule on shared storage (the evals use the in-memory store).
 
 ## Environment variables
 

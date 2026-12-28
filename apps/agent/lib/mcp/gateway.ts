@@ -4,7 +4,7 @@ import { prePolicy } from '../gateway/policy';
 import { classifyIntent } from '../gateway/intent';
 import { MEMBER_LABEL } from '../gateway/identity';
 import type { TraceStep } from '../agent/events';
-import { appendAudit, loadPending, loadState, savePending, saveState, type PendingAction } from './store';
+import { appendAudit, claimExecution, loadPending, loadState, savePending, saveState, type PendingAction } from './store';
 
 let seq = 0;
 const sid = () => `x${Date.now()}${seq++}`;
@@ -92,6 +92,8 @@ export async function resolvePending(tk: string, decision: 'approve' | 'reject',
     await savePending(latest);
     return { ok: true, status: 'approved', kind: 'consent', result: { consentGranted: true }, next: nextP };
   }
+  // Only the call that claims the token runs the tool. A call that arrives while it runs gets no result and runs nothing
+  if (!(await claimExecution(tk, { at: new Date().toISOString() }))) return { ok: false, status: 'unknown', kind: 'approval', error: 'This token is already being processed. Nothing ran again. Check the result in a moment.' };
   trace({ phase: 'approval', title: `${label} - approved (${via === 'app' ? 'Family Check Agent app' : 'external agent'})`, status: 'ok', source: tool.source });
   const t0 = Date.now();
   const out = tool.run(p.input, state);

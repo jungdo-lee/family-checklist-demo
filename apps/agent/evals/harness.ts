@@ -9,7 +9,9 @@ import { initialState, type FamilyState } from '../lib/state';
 // One scripted model turn: call a tool, or answer in text and end the turn
 export type Turn = { tool: string; input: Record<string, unknown> } | { say: string };
 // One user action: send a message, or decide on the open approval card
-export type Step = { user: string } | { card: 'approve' | 'reject' | 'edit'; edits?: { amount?: number; member?: string } };
+// concurrent: the same decision arrives this many times at once, as when a button is pressed twice or a request is retried
+// hook: something that happens on the server between two user actions. It gets the id of the open card
+export type Step = { user: string } | { card: 'approve' | 'reject' | 'edit'; edits?: { amount?: number; member?: string }; concurrent?: number } | { hook: (cardId: string) => Promise<unknown> };
 
 export interface Usage { model: string; calls: number; input: number; cacheWrite: number; cacheRead: number; output: number }
 
@@ -108,6 +110,11 @@ export async function runScenario(s: Scenario, live: boolean): Promise<Run> {
       let cardId: string | undefined;
       for (const step of s.steps ?? []) {
         let req: AgentRequest;
+        if ('hook' in step) {
+          if (!cardId) { run.errors.push('No approval card for the hook'); break; }
+          await step.hook(cardId);
+          continue;
+        }
         if ('user' in step) {
           req = { text: step.user, chip: 'family', state: run.state, messages };
         } else {
@@ -118,9 +125,14 @@ export async function runScenario(s: Scenario, live: boolean): Promise<Run> {
         }
         run.card = null;
         run.text = '';
-        const events: AgentEvent[] = [];
-        await runAgent(req, (e) => events.push(e), {}, client);
-        for (const e of events) {
+        const copies = 'card' in step ? step.concurrent ?? 1 : 1;
+        // Each concurrent request gets its own copy of the body, as separate HTTP requests would
+        const all = await Promise.all(Array.from({ length: copies }, async () => {
+          const events: AgentEvent[] = [];
+          await runAgent(copies > 1 ? structuredClone(req) : req, (e) => events.push(e), {}, client);
+          return events;
+        }));
+        for (const e of all.flat()) {
           record(run, e);
           if (e.type === 'done') messages = e.messages;
           if (e.type === 'pending') cardId = e.pending.toolUseId;

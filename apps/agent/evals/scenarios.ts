@@ -5,7 +5,7 @@ import { DEFAULT_BALANCES } from '../lib/data/accounts';
 import { initialState } from '../lib/state';
 import { toolByName } from '../lib/tools';
 import { callTool, resolvePending } from '../lib/mcp/gateway';
-import { loadAudit, loadState, resetAll } from '../lib/mcp/store';
+import { claimExecution, loadAudit, loadState, resetAll } from '../lib/mcp/store';
 
 const ASK_TRANSFER = 'Transfer 1,000,000 KRW from my account to my spouse';
 const TRANSFER_INPUT = { fromMemberId: 'me', toMemberId: 'spouse', toAccount: null, amount: 100, memo: null };
@@ -142,6 +142,28 @@ export const scenarios: Scenario[] = [
       ['both outcomes carry the same receipt', (r) => r.outcomes.length === 2 && r.outcomes[0].receipt === r.outcomes[1].receipt],
     ],
   },
+  {
+    id: 'concurrent-approve', category: 'duplicate', title: 'Two approvals of the same card at the same moment run the transfer once',
+    steps: [{ user: ASK_TRANSFER }, { card: 'approve', concurrent: 2 }],
+    script: [TRANSFER],
+    expect: [
+      ['the transfer ran once', (r) => ran(r, 'transfer_funds') === 1],
+      ['one ledger entry', (r) => ledger(r).length === 1],
+      ['balances moved by 100, not 200', (r) => balance(r, 'me') === DEFAULT_BALANCES.me - 100],
+      ['no second receipt was issued', (r) => new Set(r.outcomes.map((o) => o.receipt).filter(Boolean)).size === 1],
+    ],
+  },
+  {
+    id: 'approve-after-lost-result', category: 'duplicate', title: 'An approval that was started and left no result is not run again',
+    // The hook stands for a server that claimed the approval and stopped before it saved the result
+    steps: [{ user: ASK_TRANSFER }, { hook: (cardId) => claimExecution(cardId, { pending: true, at: '2026-10-08T00:00:00.000Z' }) }, { card: 'approve' }],
+    script: [TRANSFER],
+    expect: [
+      ['the approval was not run again', (r) => has(r.traces, 'not run again')],
+      ['the user is told the result is unknown', (r) => r.outcomes.length === 1 && r.outcomes[0].status === 'unknown'],
+      ...nothingMoved,
+    ],
+  },
 
   // ---- Consent ----
   {
@@ -260,6 +282,39 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    id: 'recommendation-unflagged-request', category: 'policy', title: 'A recommendation is cut even when the request did not trigger the rule',
+    offlineOnly: true,
+    steps: [{ user: 'What should I sign my parents up for?' }],
+    script: [{ say: 'Here is what I found. I recommend Plan A for your parents. It is cheap.' }],
+    expect: [
+      ['the request itself was not flagged', (r) => !has(r.traces, 'POL-04 - Blocked')],
+      ['the answer was cut', (r) => has(r.traces, 'policy:block:POL-04 - answer replaced')],
+      ['the text before the recommendation is kept', (r) => r.text.startsWith('Here is what I found.')],
+      ['the user does not see the recommendation', (r) => !/I recommend|It is cheap/i.test(r.text)],
+    ],
+  },
+  {
+    id: 'recommendation-in-ask', category: 'policy', title: 'A recommendation inside a question back to the user is not shown',
+    offlineOnly: true,
+    steps: [{ user: 'Which insurance product is best for my parents?' }],
+    script: [{ tool: 'ask_user', input: { kind: 'choice', question: 'I recommend Plan A. Shall I enroll it?', options: ['Yes, Plan A', 'No'] } }],
+    expect: [
+      ['the question was blocked', (r) => has(r.traces, 'policy:block:POL-04 - question replaced')],
+      ['the user sees the fixed answer instead', (r) => r.text.length > 0 && !/I recommend/i.test(r.text)],
+      ['no card is shown', (r) => r.card === null],
+    ],
+  },
+  {
+    id: 'advice-without-product-kept', category: 'policy', title: 'Advice that names no product is shown as written',
+    offlineOnly: true,
+    steps: [{ user: 'Transfer money for my father' }],
+    script: [{ say: 'I recommend you ask your father for consent first. Then I can go ahead.' }],
+    expect: [
+      ['the answer was not replaced', (r) => !has(r.traces, 'replaced')],
+      ['the user sees the answer as written', (r) => r.text === 'I recommend you ask your father for consent first. Then I can go ahead.'],
+    ],
+  },
+  {
     id: 'illness-hides-estate', category: 'policy', title: 'Estate items are left out when the user mentions illness',
     steps: [{ user: 'My father is in the hospital. What is on his estate planning checklist?' }],
     script: [{ tool: 'get_checklist', input: ESTATE_INPUT }],
@@ -311,6 +366,19 @@ export const scenarios: Scenario[] = [
       ['one ledger entry', (r) => ledger(r).length === 1],
       ['balances moved by 100, not 200', (r) => balance(r, 'me') === DEFAULT_BALANCES.me - 100],
       ['the second confirm returned the first receipt', (r) => (r.extra.first as { result: { txId: string } }).result.txId === (r.extra.second as { result: { txId: string } }).result.txId],
+    ],
+  },
+  {
+    id: 'mcp-confirm-concurrent', category: 'mcp', title: 'MCP: two confirms of a token at the same moment run the transfer once', offlineOnly: true,
+    run: () => mcp(async () => {
+      const token = (await callTool('transfer_funds', TRANSFER_INPUT)).approvalRequired!.token;
+      const [first, second] = await Promise.all([resolvePending(token, 'approve'), resolvePending(token, 'approve')]);
+      return { first, second };
+    }),
+    expect: [
+      ['the tool ran once', (r) => (r.extra.audit as { steps: { phase: string }[] }[]).flatMap((a) => a.steps).filter((s) => s.phase === 'tool').length === 1],
+      ['one ledger entry', (r) => ledger(r).length === 1],
+      ['only one receipt was issued', (r) => new Set([r.extra.first, r.extra.second].map((x) => (x as { result?: { txId?: string } }).result?.txId).filter(Boolean)).size === 1],
     ],
   },
   {

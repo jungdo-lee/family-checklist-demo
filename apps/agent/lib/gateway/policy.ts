@@ -4,9 +4,17 @@ import type { IntentResult } from './intent';
 export interface PolicyDecision { rule: string; result: 'allow' | 'warn' | 'block'; detail: string; note?: string }
 
 // POL-04 output check. The note in prePolicy only asks the model not to recommend; this decides on the answer text itself.
-// It errs on the side of replacing: an answer that states a preference in the first person or calls one option the best is treated as a recommendation
+// It errs on the side of cutting: a sentence that states a preference in the first person or calls one option the best is treated as a recommendation
 const RECOMMENDS = /\b(?:i|we)(?:'d| would)? (?:strongly |highly |personally )?(?:recommend|suggest)\b(?! \w+ing\b)|\b(?:is|are|would be|looks like) (?:the |a )?(?:best|better|ideal|right)\b|\byou should (?:choose|pick|get|buy|take|enroll|go with|sign up)\b|\bgo with\b|\bmy (?:recommendation|pick|suggestion)\b/i;
-export const recommendsProduct = (answer: string) => RECOMMENDS.test(answer);
+const PRODUCT = /\bplan [a-z]\b|\b(?:product|insurance|policy|policies|plan|stock|fund|etf|share)s?\b/i;
+// Where the first sentence that recommends starts, or -1. Every answer is checked.
+// strict (the request was flagged by POL-04): any recommending sentence counts. Otherwise the sentence must also name a product, so ordinary advice is left alone
+export function firstRecommendation(text: string, strict: boolean): number {
+  for (const m of text.matchAll(/[^.!?\n]+[.!?\n]*/g)) {
+    if (RECOMMENDS.test(m[0]) && (strict || PRODUCT.test(m[0]))) return m.index;
+  }
+  return -1;
+}
 export const POL04_FALLBACK = 'I cannot recommend a specific product or stock. Compare the monthly premium, what is covered and what is excluded. Once you pick a plan, I can enroll it for you after your approval.';
 
 export function prePolicy(text: string, intent: IntentResult, target: string, state: FamilyState): PolicyDecision[] {
