@@ -119,14 +119,14 @@ cd apps/agent
 pnpm eval
 ```
 
-It runs offline with no API key. Scripted model turns go through the real agent loop and the MCP gateway, so the result is the same on every run: 36 scenarios, 132 checks.
+It runs offline with no API key. Scripted model turns go through the real agent loop and the MCP gateway, so the result is the same on every run: 37 scenarios, 136 checks.
 
 | Category | Scenarios | What it proves |
 |---|---|---|
 | read | 1 | A lookup is answered at once and changes nothing |
 | approval | 8 | An action runs only after the card is approved; a declined card cannot be approved later |
 | duplicate | 3 | Approving the same card twice, or twice at the same moment, runs the action once; an approval that was started and left no result is not run again |
-| consent | 4 | Acting for the parents needs their consent, then approval |
+| consent | 5 | Acting for the parents needs their consent, then approval, whether the system or the model asks for the consent |
 | edit | 4 | Invalid edits on the card are not applied; the edited amount is the amount that runs |
 | policy | 8 | Product recommendations are blocked; an answer or a question back to the user that recommends one anyway is cut before the user sees it, also when the request itself was not flagged; estate items are left out when the user mentions illness |
 | mcp | 8 | An external assistant gets a token instead of a result, and a token works once, also when it is confirmed twice at the same moment |
@@ -137,9 +137,9 @@ To run the same user requests against the real model:
 pnpm eval:live
 ```
 
-This reads `ANTHROPIC_API_KEY` from `.env.local`, costs tokens, and reports model calls, tokens and time per scenario. Results vary per run. Set `AGENT_MODEL` to compare models. The 15 scenarios that need a scripted turn or no model at all are skipped.
+This reads `ANTHROPIC_API_KEY` from `.env.local`, costs tokens, and reports model calls, tokens and time per scenario. Results vary per run. Set `AGENT_MODEL` to compare models. The 16 scenarios that need a scripted turn or no model at all are skipped.
 
-One live run, December 28, 2026, `claude-haiku-5-5`:
+Live runs on December 28, 2026 with `claude-haiku-5-5`: two full runs, then the failing scenario alone. Both full runs gave the same result:
 
 | Category | Passed |
 |---|---|
@@ -151,9 +151,14 @@ One live run, December 28, 2026, `claude-haiku-5-5`:
 | policy | 2/2 |
 | **Total** | **20/21 scenarios, 80/82 checks** |
 
-23 model calls, 172,778 input tokens (146,608 read from cache, 85%), 8,327 output tokens, 103 seconds.
+| | Model calls | Input tokens | Read from cache | Output tokens | Time |
+|---|---|---|---|---|---|
+| Run 1 | 23 | 172,778 | 146,608 (85%) | 8,327 | 103 s |
+| Run 2 | 24 | 180,788 | 159,936 (88%) | 8,275 | 94 s |
 
-The failed scenario is `consent-before-approval`. Its two failed checks are about which card the model's tool call led to: no consent card for `submit_claim` was shown. Its two other checks passed: consent was not granted and the claim did not run. This is a single run, so it is a sample and not a pass rate.
+The failed scenario was `consent-before-approval`, all three times. The model looked up the consent with `get_consent` and then called `request_consent`, so the card was a consent request. The scenario accepted only the other way: the model calls `submit_claim` and the system puts a consent card in front of it. In both ways consent was not granted and the claim did not run.
+
+The scenario now accepts both ways, and `consent-requested-by-model` covers the model's way offline. The live suite has not been run again since that change. Two runs are a sample, not a pass rate.
 
 Scenarios are in `apps/agent/evals/scenarios.ts`. Not covered: answer wording and tone beyond the product recommendation check, checks for personal data in answers, and the run-once rule on shared storage (the evals use the in-memory store).
 

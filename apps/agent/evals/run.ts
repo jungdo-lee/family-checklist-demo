@@ -39,6 +39,8 @@ async function main() {
     const usage = live ? `  ${run.usage.calls} calls, ${run.usage.input + run.usage.cacheWrite + run.usage.cacheRead} in, ${run.usage.output} out, ${run.ms} ms` : '';
     console.log(`${failed.length ? 'FAIL' : 'PASS'}  ${pad(scenario.category, 10)}${pad(scenario.id, idWidth + 2)}${scenario.title}${usage}`);
     for (const label of failed) console.log(`        x ${label}`);
+    // What happened, so a failure with the live model can be read without running it again
+    if (failed.length) console.log(`        card: ${run.card ? `${run.card.kind} ${run.card.tool}` : 'none'} | tools run: ${run.tools.map((t) => t.name).join(', ') || 'none'} | policies: ${run.policies.join(', ') || 'none'}`);
   }
 
   console.log('\nBy category');
