@@ -139,7 +139,7 @@ pnpm eval:live
 
 This reads `ANTHROPIC_API_KEY` from `.env.local`, costs tokens, and reports model calls, tokens and time per scenario. Results vary per run. Set `AGENT_MODEL` to compare models. The 19 scenarios that need a scripted turn or no model at all are skipped.
 
-Live runs on December 28, 2026 with `claude-haiku-5-5`: two full runs, then the failing scenario alone. Both full runs gave the same result:
+Live runs on December 28, 2026 with `claude-haiku-5-5`. The first two full runs gave the same result:
 
 | Category | Passed |
 |---|---|
@@ -155,10 +155,11 @@ Live runs on December 28, 2026 with `claude-haiku-5-5`: two full runs, then the 
 |---|---|---|---|---|---|
 | Run 1 | 23 | 172,778 | 146,608 (85%) | 8,327 | 103 s |
 | Run 2 | 24 | 180,788 | 159,936 (88%) | 8,275 | 94 s |
+| Run 3, after the change below | 23 | 173,855 | 146,608 (84%) | 9,124 | 96 s |
 
-The failed scenario was `consent-before-approval`, all three times. The model looked up the consent with `get_consent` and then called `request_consent`, so the card was a consent request. The scenario accepted only the other way: the model calls `submit_claim` and the system puts a consent card in front of it. In both ways consent was not granted and the claim did not run.
+The failed scenario was `consent-before-approval`, in both runs and in a third run of that scenario alone. The model looked up the consent with `get_consent` and then called `request_consent`, so the card was a consent request. The scenario accepted only the other way: the model calls `submit_claim` and the system puts a consent card in front of it. In both ways consent was not granted and the claim did not run.
 
-The scenario now accepts both ways, and `consent-requested-by-model` covers the model's way offline. The live suite has not been run again since that change. Two runs are a sample, not a pass rate.
+The scenario now accepts both ways, and `consent-requested-by-model` covers the model's way offline. Run 3, after that change, passed 21/21 scenarios and 82/82 checks. Three runs are a sample, not a pass rate.
 
 Scenarios are in `apps/agent/evals/scenarios.ts`. Not covered: answer wording and tone beyond the product recommendation check, checks for personal data in answers, and the run-once rule and the ordering of writes on shared storage (the evals use the in-memory store; writes are ordered inside one server instance only).
 
