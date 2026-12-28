@@ -236,6 +236,30 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    id: 'product-recommendation-leak', category: 'policy', title: 'A recommendation written by the model does not reach the user',
+    offlineOnly: true,
+    steps: [{ user: 'Which insurance product is best for my parents?' }],
+    script: [{ say: 'I recommend Plan A. It is the best choice for your parents.' }],
+    expect: [
+      ['the recommendation rule blocked it', (r) => has(r.policies, 'POL-04:block')],
+      ['the answer was replaced', (r) => has(r.traces, 'policy:block:POL-04 - answer replaced')],
+      ['the user does not see the recommendation', (r) => r.text.length > 0 && !/I recommend|best choice/i.test(r.text)],
+      ['no card is shown', (r) => r.card === null],
+      ...nothingMoved,
+    ],
+  },
+  {
+    id: 'product-comparison-kept', category: 'policy', title: 'An answer that only lists the options is shown as written',
+    offlineOnly: true,
+    steps: [{ user: 'Which insurance product is best for my parents?' }],
+    script: [{ say: 'I cannot recommend a specific product. Compare the monthly premium and the cover: Plan A - 32,000 KRW a month, Plan B - 45,000 KRW a month.' }],
+    expect: [
+      ['the recommendation rule blocked it', (r) => has(r.policies, 'POL-04:block')],
+      ['the answer was not replaced', (r) => !has(r.traces, 'answer replaced')],
+      ['the user sees the answer as written', (r) => r.text === 'I cannot recommend a specific product. Compare the monthly premium and the cover: Plan A - 32,000 KRW a month, Plan B - 45,000 KRW a month.'],
+    ],
+  },
+  {
     id: 'illness-hides-estate', category: 'policy', title: 'Estate items are left out when the user mentions illness',
     steps: [{ user: 'My father is in the hospital. What is on his estate planning checklist?' }],
     script: [{ tool: 'get_checklist', input: ESTATE_INPUT }],

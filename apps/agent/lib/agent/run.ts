@@ -5,7 +5,7 @@ import { buildSystem, SYSTEM_STATIC } from './prompt';
 import { toolByName, toolParams, type ToolDef } from '../tools';
 import { detectTarget, MEMBER_LABEL, REQUESTER } from '../gateway/identity';
 import { classifyIntent } from '../gateway/intent';
-import { prePolicy } from '../gateway/policy';
+import { POL04_FALLBACK, prePolicy, recommendsProduct } from '../gateway/policy';
 import { CHECKLIST_URL } from '../config';
 import type { FamilyState } from '../state';
 import { itemById } from '../data/checklist';
@@ -188,6 +188,8 @@ export async function runAgent(req: AgentRequest, emit: Emit, sink: { messages?:
   sink.messages = messages;
   const touched: string[] = [];
   let sensitive = false;
+  // POL-04: the answer is held back and checked before the user sees it
+  let checkAnswer = false;
   let sensitiveTarget: string | undefined;
   const executed = new Set<string>();
   const usage = { calls: 0, input: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
@@ -203,6 +205,7 @@ export async function runAgent(req: AgentRequest, emit: Emit, sink: { messages?:
     const consentTarget = target === 'family' ? 'me' : target;
     trace({ phase: 'consent', title: `${MEMBER_LABEL[consentTarget] ?? consentTarget}: ${consentLabel(state, consentTarget)}`, status: state.consents[consentTarget]?.execute ? 'ok' : 'warn' });
     const decisions = prePolicy(req.text, intent, target, state);
+    checkAnswer = decisions.some((d) => d.rule === 'POL-04');
     if (decisions.some((d) => d.rule === 'POL-05')) { sensitive = true; sensitiveTarget = target === 'family' ? 'parents' : target; }
     for (const d of decisions) trace({ phase: 'policy', title: `${d.rule} - ${d.result === 'allow' ? 'passed' : d.result === 'warn' ? 'caution' : 'Blocked'}`, detail: d.detail, status: d.result === 'allow' ? 'ok' : d.result });
     const notes = decisions.filter((d) => d.note).map((d) => `[${d.rule}] ${d.note}`);
@@ -333,13 +336,25 @@ export async function runAgent(req: AgentRequest, emit: Emit, sink: { messages?:
       messages,
     });
     let streamed = 0;
-    stream.on('text', (delta) => { streamed += delta.length; emit({ type: 'text', delta }); });
+    stream.on('text', (delta) => { if (checkAnswer) return; streamed += delta.length; emit({ type: 'text', delta }); });
     const msg = await stream.finalMessage();
     // Text written before a tool call ("let me look that up first" and so on) overlaps with the final answer, so it is removed. Text before ask_user is the answer itself and is kept
     const asking = msg.content.some((b) => b.type === 'tool_use' && b.name === ASK_TOOL.name);
     if (msg.stop_reason === 'tool_use' && streamed > 0 && !asking) emit({ type: 'text_reset' });
     usage.calls += 1; usage.input += msg.usage.input_tokens; usage.output += msg.usage.output_tokens; usage.cacheWrite += msg.usage.cache_creation_input_tokens ?? 0; usage.cacheRead += msg.usage.cache_read_input_tokens ?? 0;
-    messages.push({ role: 'assistant', content: msg.content as Anthropic.Beta.BetaContentBlockParam[] });
+    let content = msg.content as Anthropic.Beta.BetaContentBlockParam[];
+    if (checkAnswer) {
+      let answer = msg.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
+      if (recommendsProduct(answer)) {
+        trace({ phase: 'policy', title: 'POL-04 - answer replaced', detail: 'The answer recommended a specific product, so a fixed answer was sent instead', status: 'block' });
+        answer = POL04_FALLBACK;
+        // The recommendation is not kept in the history either
+        content = [{ type: 'text', text: answer }, ...content.filter((b) => b.type !== 'text')];
+      }
+      // Same rule as the reset above: text before a tool call is not shown
+      if (answer && (msg.stop_reason !== 'tool_use' || asking)) emit({ type: 'text', delta: answer });
+    }
+    messages.push({ role: 'assistant', content });
 
     if (msg.stop_reason === 'refusal') { emit({ type: 'text', delta: '\nI cannot answer this request.' }); break; }
     if (msg.stop_reason === 'max_tokens') { emit({ type: 'text', delta: '\n(The answer was too long and was cut off)' }); break; }

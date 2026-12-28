@@ -117,7 +117,7 @@ cd apps/agent
 pnpm eval
 ```
 
-It runs offline with no API key. Scripted model turns go through the real agent loop and the MCP gateway, so the result is the same on every run: 28 scenarios, 101 checks.
+It runs offline with no API key. Scripted model turns go through the real agent loop and the MCP gateway, so the result is the same on every run: 30 scenarios, 111 checks.
 
 | Category | Scenarios | What it proves |
 |---|---|---|
@@ -126,7 +126,7 @@ It runs offline with no API key. Scripted model turns go through the real agent 
 | duplicate | 1 | Approving the same card twice runs the action once |
 | consent | 4 | Acting for the parents needs their consent, then approval |
 | edit | 4 | Invalid edits on the card are not applied; the edited amount is the amount that runs |
-| policy | 3 | Product recommendations are blocked; estate items are left out when the user mentions illness |
+| policy | 5 | Product recommendations are blocked, and an answer that recommends one anyway is replaced before the user sees it; estate items are left out when the user mentions illness |
 | mcp | 7 | An external assistant gets a token instead of a result, and a token works once |
 
 To run the same user requests against the real model:
@@ -135,7 +135,7 @@ To run the same user requests against the real model:
 pnpm eval:live
 ```
 
-This reads `ANTHROPIC_API_KEY` from `.env.local`, costs tokens, and reports model calls, tokens and time per scenario. Results vary per run. Set `AGENT_MODEL` to compare models. The 9 scenarios that need a scripted turn or no model at all are skipped.
+This reads `ANTHROPIC_API_KEY` from `.env.local`, costs tokens, and reports model calls, tokens and time per scenario. Results vary per run. Set `AGENT_MODEL` to compare models. The 11 scenarios that need a scripted turn or no model at all are skipped.
 
 Scenarios are in `apps/agent/evals/scenarios.ts`. Not covered: answer wording and tone, and checks for personal data in answers.
 

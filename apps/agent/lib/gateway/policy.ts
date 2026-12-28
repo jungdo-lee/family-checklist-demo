@@ -3,6 +3,12 @@ import type { IntentResult } from './intent';
 
 export interface PolicyDecision { rule: string; result: 'allow' | 'warn' | 'block'; detail: string; note?: string }
 
+// POL-04 output check. The note in prePolicy only asks the model not to recommend; this decides on the answer text itself.
+// It errs on the side of replacing: an answer that states a preference in the first person or calls one option the best is treated as a recommendation
+const RECOMMENDS = /\b(?:i|we)(?:'d| would)? (?:strongly |highly |personally )?(?:recommend|suggest)\b(?! \w+ing\b)|\b(?:is|are|would be|looks like) (?:the |a )?(?:best|better|ideal|right)\b|\byou should (?:choose|pick|get|buy|take|enroll|go with|sign up)\b|\bgo with\b|\bmy (?:recommendation|pick|suggestion)\b/i;
+export const recommendsProduct = (answer: string) => RECOMMENDS.test(answer);
+export const POL04_FALLBACK = 'I cannot recommend a specific product or stock. Compare the monthly premium, what is covered and what is excluded. Once you pick a plan, I can enroll it for you after your approval.';
+
 export function prePolicy(text: string, intent: IntentResult, target: string, state: FamilyState): PolicyDecision[] {
   const d: PolicyDecision[] = [];
   if (intent.id === 'blocked.product' || /\b(which|what)\b[^.]{0,30}\b(product|insurance|stock|fund|etf)s?\b[^.]{0,20}\b(best|good|better|recommend)|\brecommend\b[^.]*\b(product|insurance|stock|fund|etf)/i.test(text)) {
